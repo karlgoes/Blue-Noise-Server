@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>MainWindow</class>
+ <widget class="QMainWindow" name="MainWindow">
+  <property name="geometry"><rect><x>0</x><y>0</y><width>1280</width><height>850</height></rect></property>
+  <property name="windowTitle"><string>BlueNoiseDetector</string></property>
+  <property name="windowIcon">
+   <iconset resource="icons.qrc">
+    <normaloff>:/icons/detector.png</normaloff>:/icons/detector.png</iconset>
+  </property>
+  <widget class="QWidget" name="centralWidget">
+   <layout class="QVBoxLayout" name="mainLayout" stretch="0,0,3,1">
+    <item>
+     <layout class="QHBoxLayout" name="connectionLayout" stretch="0,0,0,0,0,0,0,1,0">
+      <item>
+       <widget class="QLabel" name="deviceLabel">
+        <property name="text"><string>BLE Device</string></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLineEdit" name="device">
+        <property name="text"><string>XIAO-PDM-IMU</string></property><property name="minimumSize"><size><width>145</width><height>0</height></size></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="macLabel">
+        <property name="text"><string>MAC</string></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLineEdit" name="mac">
+        <property name="text"><string>0C:7D:C9:A1:D7:E7</string></property><property name="minimumSize"><size><width>165</width><height>0</height></size></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="scan">
+        <property name="text"><string>Scan</string></property>
+        <property name="checkable"><bool>true</bool></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="clearData">
+        <property name="text"><string>Reflash</string></property><property name="toolTip"><string>Clear readings and graphs without stopping recording</string></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="serial">
+        <property name="text"><string>USB Serial</string></property><property name="checked"><bool>true</bool></property><property name="enabled"><bool>false</bool></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="stats">
+        <property name="text"><string>Rows  0     Invalid  0     Gaps &gt; 75 ms  0</string></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="follow">
+        <property name="text"><string>Follow latest</string></property><property name="checked"><bool>true</bool></property>
+       </widget>
+      </item>
+     </layout>
+    </item>
+    <item>
+     <layout class="QHBoxLayout" name="recordLayout" stretch="0,1,0,0,0,0">
+      <item>
+       <widget class="QLabel" name="fileLabel">
+        <property name="text"><string>CSV file</string></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLineEdit" name="filename">
+        <property name="placeholderText"><string>Auto: BN_yyyyMMdd_HHmmss.csv  |  Browse to select a recording for analysis</string></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="choose">
+        <property name="text"><string>Browse...</string></property>
+        <property name="toolTip"><string>Select an existing CSV for analysis</string></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="save">
+        <property name="text"><string>Record</string></property>
+        <property name="toolTip"><string>Record next to the executable. New BN_yyyyMMdd_HHmmss.csv every 15 minutes.</string></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="analysis">
+        <property name="text"><string>Analysis</string></property>
+        <property name="toolTip"><string>View a recorded CSV in a separate window</string></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="saved">
+        <property name="text"><string>Ready</string></property><property name="minimumSize"><size><width>170</width><height>0</height></size></property><property name="maximumSize"><size><width>290</width><height>16777215</height></size></property><property name="textFormat"><enum>Qt::PlainText</enum></property>
+       </widget>
+      </item>
+     </layout>
+    </item>
+    <item>
+     <layout class="QHBoxLayout" name="sensorLayout" stretch="0,1">
+      <item>
+       <widget class="QColumnView" name="selector">
+        <property name="minimumSize"><size><width>392</width><height>0</height></size></property><property name="maximumSize"><size><width>392</width><height>16777215</height></size></property><property name="editTriggers"><set>QAbstractItemView::NoEditTriggers</set></property>
+       </widget>
+      </item>
+      <item>
+       <layout class="QVBoxLayout" name="chartLayout" stretch="1,1,1">
+        <item>
+       <widget class="LevelPlot" name="microphonePlot">
+        <property name="minimumSize"><size><width>490</width><height>148</height></size></property><property name="toolTip"><string>Microphone</string></property>
+       </widget>
+      </item>
+        <item>
+       <widget class="LevelPlot" name="accelerationPlot">
+        <property name="minimumSize"><size><width>490</width><height>148</height></size></property><property name="toolTip"><string>Acceleration</string></property>
+       </widget>
+      </item>
+        <item>
+       <widget class="LevelPlot" name="gyroscopePlot">
+        <property name="minimumSize"><size><width>490</width><height>148</height></size></property><property name="toolTip"><string>Gyroscope</string></property>
+       </widget>
+      </item>
+       </layout>
+      </item>
+     </layout>
+    </item>
+    <item>
+       <widget class="QTableView" name="table">
+        <property name="alternatingRowColors"><bool>true</bool></property><property name="selectionBehavior"><enum>QAbstractItemView::SelectRows</enum></property><attribute name="verticalHeaderVisible"><bool>false</bool></attribute><attribute name="horizontalHeaderMinimumSectionSize"><number>76</number></attribute>
+       </widget>
+      </item>
+   </layout>
+  </widget>
+  <widget class="QStatusBar" name="statusbar"/>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>LevelPlot</class>
+   <extends>QWidget</extends>
+   <header>levelplot.h</header>
+  </customwidget>
+ </customwidgets>
+ <resources><include location="icons.qrc"/></resources>
+ <connections/>
+</ui>
