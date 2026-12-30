@@ -1,4 +1,7 @@
+#include "imudialog.h"
+#include "devicescandialog.h"
 #include "analysisdialog.h"
+#include "spectrumplot.h"
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
 #include <QDateTime>
@@ -14,6 +17,36 @@ MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent), ui(std::make_unique<Ui::MainWindow>())
 {
     ui->setupUi(this);
+    auto spectrum=new SpectrumPlot(this);
+    ui->mainLayout->addWidget(spectrum,4);
+    spectrum->hide();
+    connect(&radio,&Radio::incompleteSpectrum,spectrum,&SpectrumPlot::incomplete);
+    connect(&radio,&Radio::spectrum,spectrum,&SpectrumPlot::acceptFrame);
+    connect(ui->fftMode,&QRadioButton::clicked,this,[this]{radio.setFrequency(true);});
+    connect(ui->timeMode,&QRadioButton::clicked,this,[this]{radio.setFrequency(false);});
+    connect(&radio,&Radio::domainState,this,[this,spectrum](bool ready,bool fft){
+        ui->fftMode->setEnabled(ready && !ui->filename->isReadOnly());
+        ui->timeMode->setEnabled(ready);
+        ui->fftMode->setChecked(fft);
+        ui->timeMode->setChecked(!fft);
+        for (auto *widget : {static_cast<QWidget*>(ui->selector),static_cast<QWidget*>(ui->table),
+                            static_cast<QWidget*>(ui->microphonePlot),static_cast<QWidget*>(ui->accelerationPlot),
+                            static_cast<QWidget*>(ui->gyroscopePlot)}) widget->setVisible(!fft);
+        if (fft && spectrum->isHidden()) model.endSession();
+        if (!fft) spectrum->clear();
+        spectrum->setVisible(fft);
+
+        ui->filename->setVisible(!fft);
+        ui->choose->setVisible(!fft);
+        ui->fileLabel->setVisible(!fft);
+        ui->save->setVisible(!fft);
+        ui->saved->setVisible(!fft);
+        ui->clearData->setVisible(!fft);
+        ui->stats->setVisible(!fft);
+        ui->follow->setVisible(!fft);
+        ui->modeHint->setText(fft ? tr("Microphone  |  0–16,000 Hz  |  4096 points") :
+            ready ? tr("20 Hz sensor stream") : tr("Connect an FFT-capable board to switch modes"));
+    });
     auto clock = new QLabel;
     clock->setObjectName("localClock");
     ui->statusbar->addPermanentWidget(clock);
@@ -62,6 +95,16 @@ MainWindow::MainWindow(QWidget *parent)
     selector->setCurrentIndex(tree->index(0,0));
 
 
+    connect(ui->deviceScan,&QPushButton::clicked,this,[this] {
+        auto picker = new DeviceScanDialog(this);
+        picker->setAttribute(Qt::WA_DeleteOnClose);
+        connect(picker,&QDialog::accepted,this,[this,picker] {
+            ui->device->setText(picker->name);
+            ui->mac->setText(picker->mac);
+            ui->statusbar->showMessage(tr("Device selected. Press Scan to connect."),5000);
+        });
+        picker->open();
+    });
     connect(ui->scan, &QPushButton::clicked, this, [this] {
         if (radio.active()) radio.stop();
         else radio.search(ui->device->text(), ui->mac->text());
@@ -73,6 +116,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(&radio, &Radio::locked, this, [this](bool busy) {
         ui->scan->setChecked(busy);
         ui->scan->setText(busy ? tr("Cancel") : tr("Scan"));
+        ui->deviceScan->setEnabled(!busy);
         ui->device->setReadOnly(busy);
         ui->mac->setReadOnly(busy);
         if (!busy) model.endSession();
@@ -102,6 +146,24 @@ MainWindow::MainWindow(QWidget *parent)
         }
         if (ui->follow->isChecked()) table->scrollToBottom();
     });
+    connect(ui->imuStatus,&QPushButton::clicked,this,[this] {
+        if (!imu) {
+            imu=new ImuDialog(this);
+            imu->setAttribute(Qt::WA_DeleteOnClose);
+            imu->setFrequency(radio.frequency());
+            connect(&model,&QAbstractItemModel::rowsInserted,imu,[this,view=imu.data()] {
+                view->receive(model.history().back());
+            });
+            connect(&radio,&Radio::domainState,imu,[view=imu.data()](bool,bool fft){
+                view->setFrequency(fft);
+            });
+            connect(this,&MainWindow::closing,imu,&QWidget::close);
+        }
+        if (imu->isMinimized()) imu->showNormal();
+        else imu->show();
+        imu->raise();
+        imu->activateWindow();
+    });
     connect(ui->analysis, &QPushButton::clicked, this, [this, folder] {
         // An owned top-level window stays above its owner on Windows.
         auto dialog = new AnalysisDialog;
@@ -109,12 +171,20 @@ MainWindow::MainWindow(QWidget *parent)
         connect(this, &MainWindow::closing, dialog, &QWidget::close);
         connect(this, &QObject::destroyed, dialog, &QObject::deleteLater);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
+        connect(&model, &QAbstractItemModel::rowsInserted, dialog, [this,dialog] {
+            dialog->receive(model.history().back());
+        });
+        connect(&radio,&Radio::domainState,dialog,[dialog](bool,bool fft){dialog->setFrequency(fft);});
+        connect(&radio,&Radio::incompleteSpectrum,dialog,&AnalysisDialog::incompleteSpectrum);
+        connect(&radio,&Radio::spectrum,dialog,&AnalysisDialog::acceptSpectrum);
+        dialog->setFrequency(radio.frequency());
         dialog->show();
+        if (radio.frequency()) return;
         QString path = QDir::fromNativeSeparators(ui->filename->text().trimmed());
         if (!path.isEmpty() && !path.endsWith(".csv", Qt::CaseInsensitive)) path += ".csv";
         path = folder.absoluteFilePath(path);
         if (QFileInfo(path).isFile()) dialog->load(path);
-        else dialog->chooseFile();
+
     });
     connect(ui->choose, &QPushButton::clicked, this, [this,folder] {
         auto browse = new QFileDialog(this);
@@ -138,6 +208,7 @@ MainWindow::MainWindow(QWidget *parent)
         ui->filename->setCursorPosition(ui->filename->text().size());
     });
     connect(&model,&Measurements::recording,this,[this](bool active,QString note) {
+        ui->fftMode->setEnabled(!active && ui->timeMode->isEnabled() && radio.active());
         ui->filename->setReadOnly(active);
         ui->choose->setEnabled(!active);
         ui->save->setText(active ? "Stop" : "Record");

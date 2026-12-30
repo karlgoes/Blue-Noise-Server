@@ -1,11 +1,14 @@
 #include "analysisdialog.h"
+#include "spectrumplot.h"
+#include "measurements.h"
 #include "ui_analysisdialog.h"
 #include <QtConcurrent/QtConcurrentRun>
 #include <QFileDialog>
 #include <QFutureWatcher>
 #include <QMouseEvent>
+#include <QWheelEvent>
 #include <QPainter>
-#include <QPainterPath>
+#include <QPolygonF>
 #include <QSignalBlocker>
 #include <QCoreApplication>
 #include <algorithm>
@@ -90,20 +93,103 @@ AnalysisDialog::AnalysisDialog(QWidget *parent)
     : QDialog(parent, Qt::Window), ui(std::make_unique<Ui::AnalysisDialog>())
 {
     ui->setupUi(this);
+    spectrum=new SpectrumPlot(this);
+    ui->page->addWidget(spectrum,1);
+    spectrum->hide();
     setWindowModality(Qt::NonModal);
     auto plot = ui->timeline;
     connect(ui->openCsv,&QPushButton::clicked,this,&AnalysisDialog::chooseFile);
     connect(plot,&Timeline::moved,this,&AnalysisDialog::refresh);
-    connect(ui->previous,&QPushButton::clicked,this,[plot]{plot->seek(plot->start()-Timeline::span);});
-    connect(ui->next,&QPushButton::clicked,this,[plot]{plot->seek(plot->start()+Timeline::span);});
+    connect(ui->previous,&QPushButton::clicked,this,[plot]{plot->seek(plot->start()-60000);});
+    connect(ui->next,&QPushButton::clicked,this,[plot]{plot->seek(plot->start()+60000);});
     ui->position->setRange(0,resolution);
     connect(ui->position,&QSlider::valueChanged,this,[plot](int value){
         plot->seek(qRound64(double(value)*plot->limit()/resolution));
+    });
+    connect(ui->showHold,&QCheckBox::toggled,plot,&Timeline::setHoldVisible);
+    tick.setInterval(Timeline::sweepMs);
+    tick.setTimerType(Qt::PreciseTimer);
+    connect(&tick,&QTimer::timeout,this,&AnalysisDialog::publishSweep);
+    connect(ui->resetHold,&QPushButton::clicked,this,&AnalysisDialog::resetLive);
+    connect(ui->live,&QPushButton::toggled,this,[this](bool active){
+        ui->live->setText(active ? tr("Stop Live") : tr("Start Live"));
+
+        ui->resetHold->setEnabled(active);
+        if (active) resetLive();
+        else {
+            tick.stop();
+            pending.clear();
+            ui->summary->setText(tr("Stopped"));
+        }
     });
     refresh();
 }
 
 AnalysisDialog::~AnalysisDialog() = default;
+
+void AnalysisDialog::setFrequency(bool enabled)
+{
+    if (enabled==!spectrum->isHidden()) return;
+    if (enabled) ui->live->setChecked(false);
+    for (auto *widget : findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly))
+        if (widget!=spectrum && !widget->isWindow()) widget->setVisible(!enabled);
+    spectrum->clear();
+    spectrum->setVisible(enabled);
+    setWindowTitle(enabled ? tr("Analysis | Frequency Spectrum") : tr("BlueNoiseDetector | Analysis"));
+}
+
+void AnalysisDialog::incompleteSpectrum()
+{
+    if (!spectrum->isHidden()) spectrum->incomplete();
+}
+
+void AnalysisDialog::acceptSpectrum(const QByteArray &data)
+{
+    if (!spectrum->isHidden()) spectrum->acceptFrame(data);
+}
+
+void AnalysisDialog::resetLive()
+{
+    pending.clear();
+    ui->timeline->setSamples({},true);
+    ui->fileName->setText(tr("Live waveform"));
+    ui->fileName->setToolTip({});
+    ui->summary->setText(tr("Waiting for sensor data"));
+    ui->notice->setText(tr("Each sweep replaces the previous waveform. Reset clears all held peaks."));
+    tick.start();
+}
+
+void AnalysisDialog::receive(const Reading &reading)
+{
+    if (!tick.isActive()) return;
+    // Use board timestamps rather than BLE arrival times, which can be batched.
+    if (pending.isEmpty()) {
+        sweepStart = reading.time;
+        tick.start();
+    }
+    quint32 dt = reading.time - sweepStart;
+    if (dt >= Timeline::sweepMs) {
+        publishSweep();
+        sweepStart = reading.time;
+        dt = 0;
+        tick.start();
+    }
+    CsvPoint point{dt,{},reading.cells.last()};
+    constexpr int columns[] = {9,11,1,2,3,4,5,6};
+    for (int i=0;i<8;++i) point.y[i] = reading.values[columns[i]];
+    pending.append(std::move(point));
+}
+
+void AnalysisDialog::publishSweep()
+{
+    if (pending.isEmpty()) {
+        ui->summary->setText(tr("No new data | last sweep frozen"));
+        return;
+    }
+    ui->summary->setText(tr("%1 samples | 2 s").arg(pending.size()));
+    ui->timeline->showSweep(std::move(pending));
+    pending.clear();
+}
 
 void AnalysisDialog::chooseFile()
 {
@@ -127,12 +213,15 @@ void AnalysisDialog::chooseFile()
 void AnalysisDialog::load(const QString &path)
 {
     if (!ui->openCsv->isEnabled()) return;
+    ui->live->setChecked(false);
+    ui->live->setEnabled(false);
     ui->openCsv->setEnabled(false);
     ui->notice->setText(tr("Loading recording..."));
     auto job = new QFutureWatcher<Recording>(this);
     connect(job,&QFutureWatcher<Recording>::finished,this,[this,job,path]{
         auto data = job->result();
         job->deleteLater();
+        ui->live->setEnabled(true);
         ui->openCsv->setEnabled(true);
         if (!data.error.isEmpty()) {
             ui->notice->setText(QFileInfo(path).fileName()+"  |  "+data.error);
@@ -142,7 +231,7 @@ void AnalysisDialog::load(const QString &path)
         ui->fileName->setToolTip(QDir::toNativeSeparators(path));
         ui->summary->setText(tr("%1 rows   |   %2 skipped   |   %3 total")
             .arg(data.points.size()).arg(data.rejected).arg(clockText(data.points.last().ms,true)));
-        ui->notice->setText(tr("Elapsed time (min:sec)   •   Drag any plot to pan all three. Hover to inspect the nearest sample."));
+        ui->notice->setText(tr("Scroll to zoom at the pointer. Drag to pan all plots. Hover to inspect a sample."));
         ui->timeline->setSamples(std::move(data.points));
     });
     job->setFuture(QtConcurrent::run(readRecording,path));
@@ -152,13 +241,13 @@ void AnalysisDialog::refresh()
 {
     auto plot = ui->timeline;
     const auto start = plot->start(), last = plot->limit();
-    ui->range->setText(clockText(start)+" – "+clockText(start+Timeline::span));
+    ui->range->setText(clockText(start,true)+" – "+clockText(start+plot->visibleSpan(),true));
     ui->previous->setEnabled(start>0);
     ui->next->setEnabled(start<last);
     QSignalBlocker block(ui->position);
     ui->position->setEnabled(last>0);
     ui->position->setValue(last ? qRound(double(start)*resolution/last) : 0);
-    ui->position->setPageStep(last ? qBound(1,qRound(double(Timeline::span)*resolution/last),resolution) : 1);
+    ui->position->setPageStep(last ? qBound(1,qRound(double(plot->visibleSpan())*resolution/last),resolution) : 1);
 }
 
 Timeline::Timeline(QWidget *parent) : QWidget(parent) { setMouseTracking(true); }
@@ -168,9 +257,27 @@ qint64 Timeline::limit() const
     return samples.isEmpty() ? 0 : std::max<qint64>(0,samples.last().ms-span);
 }
 
-void Timeline::setSamples(QList<CsvPoint> points)
+void Timeline::showSweep(QList<CsvPoint> points)
 {
+    // Retain every sample for the current trace. Only the envelope is binned.
+    for (const auto &point : points) {
+        auto &slot = held.at(point.ms/slotMs);
+        for (int i=0;i<8;++i) {
+            const double y = point.y[i];
+            if (std::isfinite(y) && (!std::isfinite(slot[i]) || y>slot[i])) slot[i]=y;
+        }
+    }
     samples = std::move(points);
+    update();
+}
+
+void Timeline::setSamples(QList<CsvPoint> points, bool live)
+{
+    livePlot = live;
+    samples = std::move(points);
+    span = live ? sweepMs : initialSpan;
+    if (live) for (auto &slot : held) slot.fill(qQNaN());
+    dragging = false;
     offset = 0;
     hover = -1;
     setCursor(limit() ? Qt::OpenHandCursor : Qt::CrossCursor);
@@ -183,6 +290,30 @@ void Timeline::seek(qint64 ms)
     offset = qBound<qint64>(0,ms,limit());
     update();
     emit moved();
+}
+
+void Timeline::wheelEvent(QWheelEvent *e)
+{
+    const double wide = width()-2*margin;
+    const double px = e->position().x();
+    const int delta = e->angleDelta().y() ? e->angleDelta().y() : e->pixelDelta().y();
+    if (livePlot || samples.isEmpty() || dragging || wide<=0 || px<margin || px>margin+wide || !delta) {
+        e->ignore();
+        return;
+    }
+
+    e->accept();
+    constexpr qint64 maximum = 15 * 60 * 1000;
+    const double factor = std::pow(1.25,-delta/120.0);
+    const auto nextSpan = qRound64(std::clamp(span*factor,1000.0,double(maximum)));
+    if (nextSpan==span) return;
+
+    // Preserve the time at the pointer unless seek hits a recording boundary.
+    const auto shift = qRound64((px-margin)/wide*(span-nextSpan));
+    span = nextSpan;
+    hover = px;
+    setCursor(limit() ? Qt::OpenHandCursor : Qt::CrossCursor);
+    seek(offset+shift);
 }
 
 void Timeline::mousePressEvent(QMouseEvent *e)
@@ -221,7 +352,7 @@ void Timeline::paintEvent(QPaintEvent *)
     p.fillRect(rect(),QColor("#101f33"));
     p.setPen(Qt::white);
     if (samples.isEmpty()) {
-        p.drawText(rect(),Qt::AlignCenter,tr("Open a CSV recording to begin"));
+        p.drawText(rect(),Qt::AlignCenter,livePlot ? tr("Waiting for sensor data") : tr("Open a CSV recording or start live analysis"));
         return;
     }
     const double wide = width()-2*margin;
@@ -229,7 +360,7 @@ void Timeline::paintEvent(QPaintEvent *)
     const auto lower = [](const CsvPoint &r,qint64 t){return r.ms<t;};
     const auto begin = std::lower_bound(samples.cbegin(),samples.cend(),offset,lower);
     const auto end = std::lower_bound(begin,samples.cend(),offset+span+1,lower);
-    auto cursor = end;
+    auto cursor = livePlot && begin!=end ? end-1 : end;
     if (begin!=end && hover>=margin && hover<=width()-margin && !dragging) {
         const qint64 t = offset+qRound64((hover-margin)*span/wide);
         if (t<=samples.constLast().ms) {
@@ -250,6 +381,9 @@ void Timeline::paintEvent(QPaintEvent *)
         double peak=g==1?1:4;
         if (g) for(auto it=begin; it!=end; ++it)
             for(int i=from;i<to;++i) peak=std::max(peak,std::abs(it->y[i]));
+        if (g && livePlot && showHold)
+            for (const auto &slot : held)
+                for (int i=from;i<to;++i) peak=std::max(peak,std::abs(slot[i]));
         const double bound=g?std::exp2(std::ceil(std::log2(peak*1.05))):60;
         f.setPixelSize(14); f.setBold(true); p.setFont(f);
         p.setPen(Qt::white);
@@ -283,12 +417,13 @@ void Timeline::paintEvent(QPaintEvent *)
                 p.drawText(QRectF(area.right()+9,y-9,45,18),Qt::AlignLeft|Qt::AlignVCenter,QString::number(30*j));
             }
         }
-        for(int j=0;j<=6;++j){
-            qint64 t=offset+j*10000;
+        const int divisions = livePlot ? 8 : 6;
+        for(int j=0;j<=divisions;++j){
+            qint64 t=offset+j*span/divisions;
             p.setPen(grid);
             p.drawLine(QPointF(x(t),area.top()),QPointF(x(t),area.bottom()));
             p.setPen(text);
-            p.drawText(QRectF(x(t)-44,area.bottom()+3,88,18),Qt::AlignCenter,clockText(t));
+            p.drawText(QRectF(x(t)-44,area.bottom()+3,88,18),Qt::AlignCenter,livePlot ? QString::number(t/1000.0,'f',2)+" s" : clockText(t,t%1000!=0));
         }
         p.save();
         p.setClipRect(area.adjusted(-1,-2,1,2));
@@ -302,19 +437,61 @@ void Timeline::paintEvent(QPaintEvent *)
             auto point=[&](const CsvPoint &r){
                 return QPointF(x(r.ms),area.bottom()-area.height()*(r.y[i]-low)/(2*bound));
             };
-            QPainterPath path;
-            bool started=false;
-            // Include adjacent samples so interpolation reaches both viewport edges.
-            auto stop=end==samples.cend()?end:end+1;
-            for(auto it=begin==samples.cbegin()?begin:begin-1;it!=stop;++it){
-                if(!std::isfinite(it->y[i]))continue;
-                if(started)path.lineTo(point(*it));
-                else path.moveTo(point(*it));
-                started=true;
+            if (livePlot) {
+                auto trace = [&](bool envelope) {
+                    QPolygonF segment;
+                    auto flush = [&] {
+                        if (segment.size()>1) p.drawPolyline(segment);
+                        else if (!segment.isEmpty()) p.drawEllipse(segment.first(),2,2);
+                        segment.clear();
+                    };
+                    p.setPen(QPen(colors[i],envelope ? 1.6 : 1.3,
+                                  envelope ? Qt::DashLine : Qt::SolidLine));
+                    const int n = envelope ? int(held.size()) : int(samples.size());
+                    for (int k=0;k<n;++k) {
+                        const auto ms = envelope ? k*slotMs : samples[k].ms;
+                        const auto value = envelope ? held[k][i] : samples[k].y[i];
+                        if (!envelope && k && ms-samples[k-1].ms>slotMs*1.5) flush();
+                        if (!std::isfinite(value)) { flush(); continue; }
+                        segment.append(QPointF(x(ms),area.bottom()-area.height()*(value-low)/(2*bound)));
+                    }
+                    flush();
+                };
+                trace(false);
+                if (showHold) trace(true);
+                if (cursor!=end && std::isfinite(cursor->y[i])) p.drawEllipse(point(*cursor),3,3);
+                continue;
             }
-            p.setPen(QPen(colors[i],1.6,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
-            p.drawPath(path);
-            if(started && path.elementCount()==1)p.drawEllipse(path.currentPosition(),2,2);
+            // Retain adjacent samples for interpolation at the viewport edges.
+            auto it = begin==samples.cbegin() ? begin : begin-1;
+            const auto stop = end==samples.cend() ? end : end+1;
+            const bool dense = end-begin > 2*wide;
+            p.setPen(QPen(colors[i],dense ? 0.0 : 1.0));
+            QPolygonF line;
+            line.reserve(std::min<qsizetype>(stop-it,2*width()+2));
+            while (it!=stop) {
+                if (!std::isfinite(it->y[i])) { ++it; continue; }
+                auto lo=it, hi=it;
+                ++it;
+                if (dense) {
+                    // Keep both extrema in chronological order within each pixel.
+                    const double right = std::floor(x(lo->ms))+1;
+                    while (it!=stop && x(it->ms)<right) {
+                        if (std::isfinite(it->y[i])) {
+                            if (it->y[i]<lo->y[i]) lo=it;
+                            if (it->y[i]>hi->y[i]) hi=it;
+                        }
+                        ++it;
+                    }
+                }
+                if (hi<lo) std::swap(lo,hi);
+                line.append(point(*lo));
+                if (lo!=hi) line.append(point(*hi));
+            }
+            p.setRenderHint(QPainter::Antialiasing,!dense);
+            if (line.size()>1) p.drawPolyline(line);
+            else if (!line.isEmpty()) p.drawEllipse(line.first(),2,2);
+            p.setRenderHint(QPainter::Antialiasing);
             if(cursor!=end && std::isfinite(cursor->y[i]))p.drawEllipse(point(*cursor),3,3);
         }
         p.restore();

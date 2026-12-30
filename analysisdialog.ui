@@ -8,13 +8,19 @@
    <iconset resource="icons.qrc">
     <normaloff>:/icons/detector.png</normaloff>:/icons/detector.png</iconset>
   </property>
-  <layout class="QVBoxLayout" name="page" stretch="0,0,1,0">
+  <layout class="QVBoxLayout" name="page" stretch="0,0,0,1,0">
    <item><layout class="QHBoxLayout" name="fileBar" stretch="0,1,0">
     <item><widget class="QPushButton" name="openCsv"><property name="text"><string>Open CSV...</string></property></widget></item>
     <item><widget class="QLabel" name="fileName"><property name="text"><string>Select a recording</string></property><property name="textFormat"><enum>Qt::PlainText</enum></property></widget></item>
     <item><widget class="QLabel" name="summary"><property name="text"><string/></property></widget></item>
    </layout></item>
-   <item><widget class="QLabel" name="notice"><property name="text"><string>Drag horizontally on any plot to move all three. Hover to inspect a sample.</string></property><property name="wordWrap"><bool>true</bool></property><property name="textFormat"><enum>Qt::PlainText</enum></property></widget></item>
+   <item><layout class="QHBoxLayout" name="liveBar">
+    <item><widget class="QCheckBox" name="showHold"><property name="text"><string>Max Hold</string></property><property name="checked"><bool>true</bool></property></widget></item>
+    <item><widget class="QPushButton" name="live"><property name="text"><string>Start Live</string></property><property name="checkable"><bool>true</bool></property></widget></item>
+    <item><widget class="QPushButton" name="resetHold"><property name="enabled"><bool>false</bool></property><property name="text"><string>Reset</string></property></widget></item>
+    <item><widget class="QLabel" name="liveInfo"><property name="text"><string>2 s sweep    |    Solid: current waveform    ·    Dashed: Max Hold</string></property></widget></item>
+   </layout></item>
+   <item><widget class="QLabel" name="notice"><property name="text"><string>Scroll to zoom at the pointer. Drag to pan all plots. Hover to inspect a sample.</string></property><property name="wordWrap"><bool>true</bool></property><property name="textFormat"><enum>Qt::PlainText</enum></property></widget></item>
    <item><widget class="Timeline" name="timeline"><property name="minimumSize"><size><width>690</width><height>480</height></size></property></widget></item>
    <item><layout class="QHBoxLayout" name="navigation" stretch="0,1,0,0">
     <item><widget class="QPushButton" name="previous"><property name="text"><string>−1 min</string></property></widget></item>

@@ -9,9 +9,9 @@
     <normaloff>:/icons/detector.png</normaloff>:/icons/detector.png</iconset>
   </property>
   <widget class="QWidget" name="centralWidget">
-   <layout class="QVBoxLayout" name="mainLayout" stretch="0,0,3,1">
+   <layout class="QVBoxLayout" name="mainLayout" stretch="0,0,0,3,1">
     <item>
-     <layout class="QHBoxLayout" name="connectionLayout" stretch="0,0,0,0,0,0,0,1,0">
+     <layout class="QHBoxLayout" name="connectionLayout" stretch="0,1,0,1,0,0,0,0,0,0">
       <item>
        <widget class="QLabel" name="deviceLabel">
         <property name="text"><string>BLE Device</string></property>
@@ -30,6 +30,12 @@
       <item>
        <widget class="QLineEdit" name="mac">
         <property name="text"><string>0C:7D:C9:A1:D7:E7</string></property><property name="minimumSize"><size><width>165</width><height>0</height></size></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="deviceScan">
+        <property name="text"><string>Device Scan</string></property>
+        <property name="toolTip"><string>Browse nearby Bluetooth LE devices</string></property>
        </widget>
       </item>
       <item>
@@ -61,7 +67,7 @@
      </layout>
     </item>
     <item>
-     <layout class="QHBoxLayout" name="recordLayout" stretch="0,1,0,0,0,0">
+     <layout class="QHBoxLayout" name="recordLayout" stretch="0,1,0,0,0,0,0">
       <item>
        <widget class="QLabel" name="fileLabel">
         <property name="text"><string>CSV file</string></property>
@@ -91,12 +97,23 @@
        </widget>
       </item>
       <item>
+       <widget class="QPushButton" name="imuStatus">
+        <property name="text"><string>IMU Status</string></property>
+        <property name="toolTip"><string>Show live 3D orientation in a separate window</string></property>
+       </widget>
+      </item>
+      <item>
        <widget class="QLabel" name="saved">
         <property name="text"><string>Ready</string></property><property name="minimumSize"><size><width>170</width><height>0</height></size></property><property name="maximumSize"><size><width>290</width><height>16777215</height></size></property><property name="textFormat"><enum>Qt::PlainText</enum></property>
        </widget>
       </item>
      </layout>
     </item>
+    <item><layout class="QHBoxLayout" name="domainBar">
+     <item><widget class="QRadioButton" name="timeMode"><property name="text"><string>Time series</string></property><property name="checked"><bool>true</bool></property></widget></item>
+     <item><widget class="QRadioButton" name="fftMode"><property name="text"><string>Frequency Spectrum (FFT)</string></property><property name="enabled"><bool>false</bool></property></widget></item>
+     <item><widget class="QLabel" name="modeHint"><property name="text"><string>Connect an FFT-capable board to switch modes</string></property></widget></item>
+    </layout></item>
     <item>
      <layout class="QHBoxLayout" name="sensorLayout" stretch="0,1">
       <item>

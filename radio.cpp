@@ -4,11 +4,16 @@
 namespace {
 const QBluetoothUuid serviceId(QStringLiteral("6e400001-b5a3-f393-e0a9-e50e24dcca9e"));
 const QBluetoothUuid streamId(QStringLiteral("6e400003-b5a3-f393-e0a9-e50e24dcca9e"));
+const QBluetoothUuid domainId(QStringLiteral("f6c6e402-9285-42e4-b747-26a717d30e11"));
 const QBluetoothUuid usbId(QStringLiteral("f6c6e401-9285-42e4-b747-26a717d30e11"));
 }
 
 Radio::Radio()
 {
+    modeTimeout.setSingleShot(true);
+    connect(&modeTimeout,&QTimer::timeout,this,[this]{
+        finish(tr("Mode confirmation timed out. Reconnect to retry."));
+    });
     scanner.setLowEnergyDiscoveryTimeout(8000);
     connect(&scanner, &QBluetoothDeviceDiscoveryAgent::finished, this, [this] {
         if (searching) finish("No matching device. Check the name and MAC.");
@@ -67,6 +72,9 @@ void Radio::subscribe()
     });
     connect(uart, &QLowEnergyService::descriptorWritten, this, [this] {
         emit message("Connected  |  " + link->remoteAddress().toString());
+        capable=uart->characteristic(domainId).isValid();
+        emit domainState(capable,false);
+        if (!capable) emit message(tr("Time series only | update board firmware for FFT"));
         const auto control = uart->characteristic(usbId);
         if (control.isValid()) uart->readCharacteristic(control);
     });
@@ -80,9 +88,33 @@ void Radio::subscribe()
     connect(uart, &QLowEnergyService::characteristicWritten, this, confirm);
     connect(uart, &QLowEnergyService::characteristicChanged, this,
             [this](const auto &id, const QByteArray &bytes) {
-        if (id.uuid() == streamId) emit packet(bytes);
+        if (id.uuid()!=streamId || bytes.isEmpty()) return;
+        // The one-shot mode acknowledgement can be lost on Windows BLE.
+        // During a pending switch, accept only evidence of the requested format.
+        const bool binary=quint8(bytes.front())==0xfe;
+        const bool ack=bytes=="#TIME" || bytes=="#FFT";
+        const bool firstFFT=!fft && binary && bytes.size()>4 && !bytes[2] && !bytes[3];
+        const bool firstTime=fft && !binary && bytes.endsWith('\n') && bytes.contains(',');
+        if (ack || (modeTimeout.isActive() && (firstFFT || firstTime))) {
+            modeTimeout.stop();
+            decoder.partial.clear();
+            fft=bytes=="#FFT" || firstFFT;
+            emit domainState(capable,fft);
+            emit message(fft ? tr("Microphone FFT | 0–16,000 Hz") : tr("Time series | 20 Hz"));
+            if (ack) return;
+        }
+        if (binary) {
+            if (!fft) return;
+            const bool assembling=!decoder.partial.isEmpty();
+            const bool restart=bytes.size()>=4 && !bytes[2] && !bytes[3];
+            auto frame=decoder.add(bytes);
+            if (assembling && frame.isEmpty() && (restart || decoder.partial.isEmpty()))
+                emit incompleteSpectrum();
+            if (!frame.isEmpty()) emit spectrum(frame);
+        } else if (!fft) emit packet(bytes);
     });
     connect(uart, &QLowEnergyService::errorOccurred, this, [this](auto error) {
+        if (modeTimeout.isActive()) return finish(tr("Mode switch failed. Reconnect to retry."));
         if (error == QLowEnergyService::CharacteristicReadError ||
             error == QLowEnergyService::CharacteristicWriteError) {
             emit usbState(error == QLowEnergyService::CharacteristicWriteError, usb);
@@ -90,6 +122,16 @@ void Radio::subscribe()
         } else finish("BLE service error");
     });
     uart->discoverDetails();
+}
+
+void Radio::setFrequency(bool enabled)
+{
+    if (!uart || !capable || modeTimeout.isActive() || enabled==fft) return;
+    modeTimeout.start(5000);
+    emit domainState(false,fft);
+    emit message(tr("Switching microphone mode..."));
+    uart->writeCharacteristic(uart->characteristic(domainId),QByteArray(1,char(enabled)),
+                              QLowEnergyService::WriteWithResponse);
 }
 
 void Radio::setUsb(bool on)
@@ -118,6 +160,10 @@ void Radio::finish(QString reason)
         link->deleteLater();
         link = nullptr;
     }
+    modeTimeout.stop();
+    capable=fft=false;
+    decoder.partial.clear();
+    emit domainState(false,false);
     emit usbState(false, usb);
     emit locked(false);
     emit message(reason);

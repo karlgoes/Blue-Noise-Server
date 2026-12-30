@@ -3,6 +3,8 @@
 #include "radio.h"
 #include <QMainWindow>
 #include <memory>
+#include <QPointer>
+class ImuDialog;
 
 namespace Ui { class MainWindow; }
 
@@ -17,6 +19,7 @@ protected:
     void closeEvent(QCloseEvent *event) override;
 private:
     std::unique_ptr<Ui::MainWindow> ui;
+    QPointer<ImuDialog> imu;
     Radio radio;
     Measurements model;
 };
